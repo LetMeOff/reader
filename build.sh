@@ -59,8 +59,14 @@ case $task in
     ;;
     mac)
         checkJava
-        # 打包 mac 安装包
-        JAVAFX_PLATFORM=mac ./gradlew packageReaderMac
+        # 不在这里指定 JAVAFX_PLATFORM。分类器由 build.gradle.kts 按 JDK 的 os.arch 决定。
+        # 在 Apple Silicon 上写成 mac 会打进 x86_64 原生库，窗口打开即闪退。
+        # 页面在 src/main/resources/web，仓库里没有这份资源，不编译就会显示 Resource not found。
+        if [ ! -d web/node_modules ]; then
+            (cd web && yarn install)
+        fi
+        (cd web && yarn sync)
+        ./gradlew packageReaderMac
     ;;
     serve)
         # 服务端一键运行

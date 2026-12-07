@@ -1,6 +1,4 @@
-import org.openjfx.gradle.*
 import org.jetbrains.kotlin.gradle.tasks.KotlinCompile
-import java.lang.reflect.*
 import io.github.fvarrui.javapackager.model.Platform
 import io.github.fvarrui.javapackager.model.WindowsConfig
 import de.undercouch.gradle.tasks.download.Download
@@ -21,35 +19,32 @@ plugins {
     id("org.springframework.boot") version "2.1.6.RELEASE"
     id("java")
     id("application")
-    id("org.openjfx.javafxplugin") version "0.0.9"
     id("org.jetbrains.kotlin.plugin.spring") version "1.3.61"
 }
 
-configure<JavaFXOptions> {
-    version = "11.0.2"
-    modules = listOf("javafx.web")
-
-    // Set JAVAFX_PLATFORM to "linux", "win", or "mac"
-    val javafxPlatformOverride = System.getenv("JAVAFX_PLATFORM")
-    if (javafxPlatformOverride != null) {
-        val javafxPlatform: JavaFXPlatform = JavaFXPlatform.values()
-            .firstOrNull { it.classifier == javafxPlatformOverride }
-            ?: throw IllegalArgumentException("JAVAFX_PLATFORM $javafxPlatformOverride not in list:" +
-                    " ${JavaFXPlatform.values().map { it.classifier }}")
-
-        logger.info("Overriding JavaFX platform to {}", javafxPlatform)
-
-        // Override the private platform field
-        val platformField: Field = JavaFXOptions::class.java.getDeclaredField("platform")
-        platformField.isAccessible = true
-        platformField.set(this, javafxPlatform)
-
-        // Invoke the private updateJavaFXDependencies() method
-        val updateDeps: Method = JavaFXOptions::class.java.getDeclaredMethod("updateJavaFXDependencies")
-        updateDeps.isAccessible = true
-        updateDeps.invoke(this)
+// 17.0.x 是最后一代支持 JDK 11、且带 macOS arm64 原生库的 JavaFX。
+// 分类器以当前 JDK 的 os.arch 为准。这台机器的 Gradle 守护进程改不了环境变量，
+// 早先的 JAVAFX_PLATFORM=mac 会一直留在进程里，不能再拿它覆盖 arm64。
+val javafxVersion = "17.0.21"
+val javafxPlatform = run {
+    val os = System.getProperty("os.name").toLowerCase()
+    val arch = System.getProperty("os.arch").toLowerCase()
+    val arm = arch == "aarch64" || arch == "arm64"
+    val detected = when {
+        os.contains("mac") && arm -> "mac-aarch64"
+        os.contains("mac") -> "mac"
+        os.contains("win") -> "win"
+        arm -> "linux-aarch64"
+        else -> "linux"
+    }
+    val override = System.getenv("JAVAFX_PLATFORM")?.trim().orEmpty()
+    if (override.isEmpty() || (override == "mac" && detected == "mac-aarch64")) {
+        detected
+    } else {
+        override
     }
 }
+logger.lifecycle("JavaFX native classifier: $javafxPlatform (os.arch=${System.getProperty("os.arch")})")
 
 apply(plugin = "io.spring.dependency-management")
 apply(plugin = "kotlin")
@@ -79,6 +74,19 @@ dependencies {
     val kotlin_version: String by extra{"1.5.21"}
     // val kotlin_version: String by extra
     implementation("org.springframework.boot:spring-boot-starter")
+    listOf(
+        "javafx-base",
+        "javafx-graphics",
+        "javafx-controls",
+        "javafx-media",
+        "javafx-web"
+    ).forEach { artifact ->
+        implementation("org.openjfx:$artifact:$javafxVersion:$javafxPlatform") {
+            // 平台包自己带 class 和 dylib。关掉传递依赖，避免 POM 里的 ${javafx.platform}
+            // 在 Gradle 6 上被解析成 x86_64 的 mac 包，和 arm64 包一起进 classpath。
+            exclude(group = "org.openjfx")
+        }
+    }
     testImplementation("org.springframework.boot:spring-boot-starter-test")
     implementation("org.jetbrains.kotlin:kotlin-stdlib-jdk8:$kotlin_version")
     // vertx
